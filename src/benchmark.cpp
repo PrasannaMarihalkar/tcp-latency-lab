@@ -29,37 +29,39 @@ struct Scenario {
     std::string desc;
     bool nodelay;
     bool quickack;
+    bool pin_cpus;
 };
 
 static const std::vector<Scenario> SCENARIOS = {
     {
         "0  Baseline      (Nagle ON)",
-        "Default kernel behavior. Nagle buffers small writes. See the damage.",
-        false, false
+        "Default kernel behavior. Nagle buffers small writes.",
+        false, false, false
     },
     {
         "1  TCP_NODELAY   (Nagle OFF)",
-        "Nagle disabled. Every write goes to the wire immediately. The #1 HFT fix.",
-        true,  false
+        "Nagle disabled. Every write goes to the wire immediately.",
+        true,  false, false
     },
     {
         "2  NODELAY+QACK  (both ON)",
-        "Nagle OFF + immediate ACKs. No delay anywhere in the ACK path.",
-        true,  true
+        "Nagle OFF + immediate ACKs. No delay in the ACK path.",
+        true,  true, false
     },
     {
-        "3  All Opts      (full HFT)",
-        "NODELAY + QUICKACK + large buffers. Production-equivalent socket config.",
-        true,  true
+        "3  All Opts      (Pinned)",
+        "NODELAY + QUICKACK + large buffers + CPU core pinning.",
+        true,  true, true
     },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Server thread — echo server for one scenario
 // ─────────────────────────────────────────────────────────────────────────────
-static void run_server_thread(int port, bool nodelay, bool quickack,
+static void run_server_thread(int port, bool nodelay, bool quickack, bool pin_cpus,
                                std::atomic<bool>& server_ready,
                                std::atomic<bool>& server_stop) {
+    if (pin_cpus) pin_to_cpu(0);
     int sfd = socket(AF_INET, SOCK_STREAM, 0);
     if (sfd < 0) { perror("server socket"); return; }
 
@@ -120,8 +122,9 @@ static LatencyStats run_scenario(const Scenario& sc, int port,
 
     // Spin up server thread
     std::thread srv([&]() {
-        run_server_thread(port, sc.nodelay, sc.quickack, ready, stop);
+        run_server_thread(port, sc.nodelay, sc.quickack, sc.pin_cpus, ready, stop);
     });
+    if (sc.pin_cpus) pin_to_cpu(1);
 
     // Wait for server to be ready
     while (!ready.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -138,7 +141,13 @@ static LatencyStats run_scenario(const Scenario& sc, int port,
     addr.sin_family      = AF_INET;
     addr.sin_port        = htons(port);
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
-    connect(fd, (struct sockaddr*)&addr, sizeof(addr));
+    if (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        int err = errno;
+        close(fd);
+        stop.store(true);
+        srv.join();
+        throw std::system_error(err, std::generic_category(), "connect");
+    }
 
     Message msg{};
     memset(msg.payload, 0xAB, sizeof(msg.payload));
@@ -147,8 +156,12 @@ static LatencyStats run_scenario(const Scenario& sc, int port,
     std::cout << CLR_DIM << "    Warming up (" << warmup << " msgs)..." << CLR_RESET << std::flush;
     for (int i = 0; i < warmup; ++i) {
         msg.seq = i; msg.send_ts = now_ns();
-        send_all(fd, &msg, sizeof(msg));
-        recv_all(fd, &msg, sizeof(msg));
+        if (!send_all(fd, &msg, sizeof(msg)) || !recv_all(fd, &msg, sizeof(msg))) {
+            close(fd);
+            stop.store(true);
+            srv.join();
+            throw std::runtime_error("Socket I/O failed during warmup");
+        }
         if (sc.quickack) set_quickack(fd);
     }
     std::cout << CLR_GREEN << " done\n" << CLR_RESET;
@@ -164,9 +177,19 @@ static LatencyStats run_scenario(const Scenario& sc, int port,
         msg.seq     = i;
         msg.send_ts = now_ns();
 
-        send_all(fd, &msg, sizeof(msg));
+        if (!send_all(fd, &msg, sizeof(msg))) {
+            close(fd);
+            stop.store(true);
+            srv.join();
+            throw std::runtime_error("send_all failed during measurement");
+        }
         Message reply{};
-        recv_all(fd, &reply, sizeof(reply));
+        if (!recv_all(fd, &reply, sizeof(reply))) {
+            close(fd);
+            stop.store(true);
+            srv.join();
+            throw std::runtime_error("recv_all failed during measurement");
+        }
 
         stats.record(now_ns() - reply.send_ts);
 

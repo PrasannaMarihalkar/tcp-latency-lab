@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, 'portfolio/**']
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build all targets (-Werror) and run sanitized unit tests
+        run: |
+          make clean
+          make all
+          make test
+      - name: Smoke test TCP latency benchmark
+        run: ./benchmark --count 2000 --warmup 200
