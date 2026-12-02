@@ -34,23 +34,28 @@ public:
         std::sort(samples_.begin(), samples_.end());
     }
 
-    int64_t min()  const { return samples_.front(); }
-    int64_t max()  const { return samples_.back(); }
+    int64_t min()  const { return samples_.empty() ? 0 : samples_.front(); }
+    int64_t max()  const { return samples_.empty() ? 0 : samples_.back(); }
 
     double mean() const {
+        if (samples_.empty()) return 0.0;
         double sum = std::accumulate(samples_.begin(), samples_.end(), 0.0);
         return sum / samples_.size();
     }
 
     // Percentile: p50, p90, p99, p99_9, p99_99
     int64_t percentile(double p) const {
-        size_t idx = static_cast<size_t>(std::ceil(p / 100.0 * samples_.size())) - 1;
+        if (samples_.empty()) return 0;
+        if (p <= 0.0) return samples_.front();
+        size_t rank = static_cast<size_t>(std::ceil(p / 100.0 * samples_.size()));
+        size_t idx = (rank > 0) ? (rank - 1) : 0;
         idx = std::min(idx, samples_.size() - 1);
         return samples_[idx];
     }
 
     // Standard deviation — useful to see if you have bimodal distribution
     double stddev() const {
+        if (samples_.empty()) return 0.0;
         double m = mean();
         double variance = 0;
         for (auto s : samples_) variance += (s - m) * (s - m);

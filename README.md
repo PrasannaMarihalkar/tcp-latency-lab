@@ -7,21 +7,23 @@ Demonstrates every socket-level optimization relevant to HFT order-entry connect
 
 ---
 
-## Real Benchmark Numbers (WSL Ubuntu, Linux 6.x, loopback)
+## Real Benchmark Numbers (WSL2 Ubuntu, Linux 6.x, loopback)
 
-| Scenario                     |   P50    |   P99    |  P99.9   |   max   |
-|------------------------------|----------|----------|----------|---------|
-| 0  Baseline      (Nagle ON)  | 66.8 µs  | 241.6 µs | 680.0 µs | 5.5 ms  |
-| 1  TCP_NODELAY   (Nagle OFF) | 64.4 µs  | 210.2 µs | 609.7 µs | 2.4 ms  |
-| 2  NODELAY+QACK  (both ON)   | 67.3 µs  | 185.9 µs | 500.8 µs | 2.9 ms  |
-| 3  All Opts      (full HFT)  | 66.3 µs  | 184.4 µs | 618.7 µs | 2.2 ms  |
+| Scenario | P50 | P99 | P99.9 | max |
+| :--- | :--- | :--- | :--- | :--- |
+| `0 Baseline (Nagle ON)` | 79.8 µs | 316.2 µs | 916.6 µs | 2.8 ms |
+| `1 TCP_NODELAY (Nagle OFF)` | 65.1 µs | 248.3 µs | 677.9 µs | 3.2 ms |
+| `2 NODELAY+QACK (both ON)` | 64.8 µs | 230.9 µs | 777.4 µs | 3.1 ms |
+| `3 All Opts (Pinned)` | 66.0 µs | 329.8 µs | 916.3 µs | 3.4 ms |
 
-50,000 messages per scenario. 2,000 warmup messages discarded.
+10,000 messages per scenario, 1,000 warmup messages discarded. Raw data: [`results/benchmark.csv`](./results/benchmark.csv).
 
-> **Why loopback differences are small**: Loopback RTT (~66µs) is shorter than Nagle's 40ms timer,
-> so the ACK arrives before Nagle can buffer anything. On a real network with 200µs+ RTT,
-> Nagle's P99 jumps to ~40ms. TCP_NODELAY keeps it at ~400µs — a **100x improvement**.
-> This is why every HFT firm sets TCP_NODELAY on every single socket.
+> **Why loopback differences are small:** In ping-pong loopback RPC (`send` -> `recv` -> `send`),
+> loopback RTT (~65 µs) is shorter than Nagle's delayed-ACK timer, and each write waits for the peer's
+> echo reply before sending the next message, so Nagle rarely holds back a packet. On non-isolated
+> WSL2 virtual cores, CPU pinning (`pin_to_cpu(0/1)`) can also contend with host/sibling scheduling.
+> `TCP_NODELAY` matters most when sending multiple back-to-back small writes before an ACK returns
+> over a physical network.
 
 ---
 

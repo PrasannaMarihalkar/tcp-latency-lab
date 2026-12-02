@@ -3,7 +3,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 
 CXX      := g++
-CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic
+CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -Werror
 INCLUDES := -Isrc
 
 # Release: maximum optimization for accurate latency numbers
@@ -21,9 +21,16 @@ LDFLAGS  := -lpthread
 SRCDIR   := src
 BINDIR   := .
 
-.PHONY: all release debug clean help
+.PHONY: all release test debug clean help
 
-all: release
+all: release test_stats
+
+test_stats: tests/test_stats.cpp $(SRCDIR)/stats.hpp $(SRCDIR)/common.hpp
+	@echo "  [CXX] test_stats (ASan+UBSan)"
+	$(CXX) $(CXXFLAGS) -O1 -g -fsanitize=address,undefined $(INCLUDES) $< -o $(BINDIR)/test_stats $(LDFLAGS)
+
+test: test_stats
+	./test_stats
 
 # ── Release build (use this for benchmarks) ───────────────────────────────────
 release: server client benchmark
